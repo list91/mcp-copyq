@@ -22,12 +22,14 @@ async def list_tools() -> list[Tool]:
             name="mcp_read",
             description="""Read from CopyQ clipboard manager.
 
-IMPORTANT: All data stored under "mcp/" prefix in CopyQ. When you use tab="info", actual path is "mcp/info".
-
-Structure:
+MCP tabs (full read/write access):
 - mcp/info - general information storage
 - mcp/заметки - notes storage
 - mcp/workspace - projects (supports subtabs like workspace/myproject)
+
+External tabs (READ-ONLY access with scope="all" or scope="external"):
+- All other CopyQ tabs like "&clipboard", personal tabs, etc.
+- Use scope="all" to see all tabs, scope="external" for non-mcp only
 
 Modes:
 - tree: Get tab structure with previews. Use FIRST to see available tabs.
@@ -37,11 +39,16 @@ Modes:
 
 Parameters:
 - mode (required): "tree" | "list" | "item" | "search"
-- tab: Relative path like "info", "workspace/proj1" (NOT "mcp/info")
+- tab: For mcp tabs use relative path "info", "workspace/proj1". For external use full name "&clipboard"
+- scope: "mcp" (default) | "all" | "external" - controls which tabs are accessible
 - index: Item index (for mode=item)
 - query: Search regex (for mode=search)
 
-Response shows full_path (e.g. "mcp/info") so you know exact location.
+Examples:
+- tree of mcp tabs: mode="tree"
+- tree of ALL tabs: mode="tree", scope="all"
+- read external tab: mode="list", tab="&clipboard", scope="external"
+- search everywhere: mode="search", query="pattern", scope="all"
 
 Errors: TAB_NOT_FOUND, INDEX_OUT_OF_BOUNDS, INVALID_MODE""",
             inputSchema={
@@ -54,7 +61,13 @@ Errors: TAB_NOT_FOUND, INDEX_OUT_OF_BOUNDS, INVALID_MODE""",
                     },
                     "tab": {
                         "type": "string",
-                        "description": "Tab path: 'info', 'workspace/proj1'"
+                        "description": "Tab path: 'info', 'workspace/proj1' or full external name '&clipboard'"
+                    },
+                    "scope": {
+                        "type": "string",
+                        "enum": ["mcp", "all", "external"],
+                        "default": "mcp",
+                        "description": "Tab scope: mcp (default, read/write), all (read external), external (only non-mcp, read-only)"
                     },
                     "index": {
                         "type": "integer",

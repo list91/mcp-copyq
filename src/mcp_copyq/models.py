@@ -45,6 +45,12 @@ class SearchIn(str, Enum):
     ALL = "all"
 
 
+class Scope(str, Enum):
+    MCP = "mcp"          # only mcp/* tabs (default, safe)
+    ALL = "all"          # all CopyQ tabs (read-only for external)
+    EXTERNAL = "external"  # only non-mcp tabs (read-only)
+
+
 class Intent(str, Enum):
     EXECUTE = "execute"
     PREVIEW = "preview"
@@ -56,10 +62,11 @@ class ReadRequest(BaseModel):
     """Parameters for mcp_read tool."""
 
     mode: ReadMode = Field(..., description="Operation mode: tree, list, item, search")
-    tab: str = Field(default="", description="Tab path: 'info', 'workspace/proj1'")
+    tab: str = Field(default="", description="Tab path: 'info', 'workspace/proj1' or full path like '&clipboard'")
     index: int | None = Field(default=None, description="Item index (for mode=item)")
     query: str | None = Field(default=None, description="Search query regex (for mode=search)")
     search_in: SearchIn = Field(default=SearchIn.ALL, description="Where to search")
+    scope: Scope = Field(default=Scope.MCP, description="Tab scope: mcp (default), all, external")
     max_depth: int = Field(default=2, ge=1, le=10, description="Max depth for tree")
     max_items: int = Field(default=20, ge=1, le=100, description="Max items to return")
     skip: int = Field(default=0, ge=0, description="Skip N items (pagination)")

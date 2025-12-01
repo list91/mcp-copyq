@@ -49,25 +49,44 @@ class CopyQClient:
             return tab
         return f"{MCP_ROOT}/{tab}"
 
+    def _resolve_tab(self, tab: str, external: bool = False) -> str:
+        """Resolve tab path. If external=True, use tab as-is without mcp/ prefix."""
+        if external:
+            return tab  # Use exactly as provided
+        return self._full_tab(tab)
+
     # === Tab Operations ===
 
-    async def list_tabs(self) -> list[str]:
-        """Get list of all tabs under mcp/."""
+    async def list_all_tabs(self) -> list[str]:
+        """Get list of ALL tabs in CopyQ."""
         output = await self._run("tab")
-        all_tabs = output.strip().split("\n") if output.strip() else []
-        # Filter only mcp/* tabs
+        return output.strip().split("\n") if output.strip() else []
+
+    async def list_tabs(self) -> list[str]:
+        """Get list of tabs under mcp/ only."""
+        all_tabs = await self.list_all_tabs()
         return [t for t in all_tabs if t.startswith(f"{MCP_ROOT}/")]
 
-    async def tab_exists(self, tab: str) -> bool:
-        """Check if tab exists."""
-        full_tab = self._full_tab(tab)
-        tabs = await self.list_tabs()
-        return full_tab in tabs
+    async def list_external_tabs(self) -> list[str]:
+        """Get list of tabs NOT under mcp/."""
+        all_tabs = await self.list_all_tabs()
+        return [t for t in all_tabs if not t.startswith(f"{MCP_ROOT}/")]
 
-    async def get_count(self, tab: str) -> int:
-        """Get number of items in tab."""
+    def is_external_tab(self, tab: str) -> bool:
+        """Check if tab is external (not under mcp/)."""
         full_tab = self._full_tab(tab)
-        output = await self._run("tab", full_tab, "count")
+        return not full_tab.startswith(f"{MCP_ROOT}/")
+
+    async def tab_exists(self, tab: str, external: bool = False) -> bool:
+        """Check if tab exists."""
+        resolved_tab = self._resolve_tab(tab, external)
+        all_tabs = await self.list_all_tabs()
+        return resolved_tab in all_tabs
+
+    async def get_count(self, tab: str, external: bool = False) -> int:
+        """Get number of items in tab."""
+        resolved_tab = self._resolve_tab(tab, external)
+        output = await self._run("tab", resolved_tab, "count")
         try:
             return int(output.strip())
         except ValueError:
@@ -86,46 +105,46 @@ class CopyQClient:
 
     # === Item Read Operations ===
 
-    async def read_text(self, tab: str, index: int) -> str:
+    async def read_text(self, tab: str, index: int, external: bool = False) -> str:
         """Read item text."""
-        full_tab = self._full_tab(tab)
-        return await self._run("tab", full_tab, "read", str(index))
+        resolved_tab = self._resolve_tab(tab, external)
+        return await self._run("tab", resolved_tab, "read", str(index))
 
-    async def read_tags(self, tab: str, index: int) -> list[str]:
+    async def read_tags(self, tab: str, index: int, external: bool = False) -> list[str]:
         """Read item tags."""
-        full_tab = self._full_tab(tab)
+        resolved_tab = self._resolve_tab(tab, external)
         output = await self._run(
-            "tab", full_tab, "read",
+            "tab", resolved_tab, "read",
             "application/x-copyq-tags", str(index)
         )
         if not output.strip():
             return []
         return output.strip().split("\n")
 
-    async def read_note(self, tab: str, index: int) -> str:
+    async def read_note(self, tab: str, index: int, external: bool = False) -> str:
         """Read item note."""
-        full_tab = self._full_tab(tab)
+        resolved_tab = self._resolve_tab(tab, external)
         return await self._run(
-            "tab", full_tab, "read",
+            "tab", resolved_tab, "read",
             "application/x-copyq-item-notes", str(index)
         )
 
-    async def has_note(self, tab: str, index: int) -> bool:
+    async def has_note(self, tab: str, index: int, external: bool = False) -> bool:
         """Check if item has a note."""
-        full_tab = self._full_tab(tab)
-        output = await self._run("tab", full_tab, "read", "?", str(index))
+        resolved_tab = self._resolve_tab(tab, external)
+        output = await self._run("tab", resolved_tab, "read", "?", str(index))
         return "application/x-copyq-item-notes" in output
 
-    async def read_item_full(self, tab: str, index: int) -> dict:
+    async def read_item_full(self, tab: str, index: int, external: bool = False) -> dict:
         """Read all item data."""
         # Validate index
-        count = await self.get_count(tab)
+        count = await self.get_count(tab, external)
         if index < 0 or index >= count:
             raise IndexOutOfBoundsError(index, count)
 
-        text = await self.read_text(tab, index)
-        tags = await self.read_tags(tab, index)
-        note = await self.read_note(tab, index)
+        text = await self.read_text(tab, index, external)
+        tags = await self.read_tags(tab, index, external)
+        note = await self.read_note(tab, index, external)
 
         return {
             "index": index,
@@ -134,11 +153,11 @@ class CopyQClient:
             "note": note.strip(),
         }
 
-    async def read_item_preview(self, tab: str, index: int) -> dict:
+    async def read_item_preview(self, tab: str, index: int, external: bool = False) -> dict:
         """Read item preview (truncated text, tags, has_note)."""
-        text = await self.read_text(tab, index)
-        tags = await self.read_tags(tab, index)
-        has_note = await self.has_note(tab, index)
+        text = await self.read_text(tab, index, external)
+        tags = await self.read_tags(tab, index, external)
+        has_note = await self.has_note(tab, index, external)
 
         # Truncate text for preview
         text_preview = text[:PREVIEW_LENGTH]
@@ -322,46 +341,69 @@ class CopyQClient:
         search_in: str = "all",
         max_items: int = 20,
         skip: int = 0,
+        scope: str = "mcp",  # "mcp", "all", "external"
     ) -> list[dict]:
-        """Search for items matching query."""
+        """Search for items matching query.
+
+        scope: "mcp" = only mcp/* tabs, "all" = all tabs, "external" = non-mcp tabs
+        """
         if tabs is None:
-            tabs = await self.list_tabs()
+            if scope == "mcp":
+                tabs = await self.list_tabs()
+            elif scope == "external":
+                tabs = await self.list_external_tabs()
+            else:  # "all"
+                tabs = await self.list_all_tabs()
         else:
-            tabs = [self._full_tab(t) for t in tabs]
+            # If specific tabs provided, determine if external
+            resolved_tabs = []
+            for t in tabs:
+                if t.startswith(f"{MCP_ROOT}/") or scope == "mcp":
+                    resolved_tabs.append(self._full_tab(t))
+                else:
+                    resolved_tabs.append(t)  # External tab, use as-is
+            tabs = resolved_tabs
 
         results = []
         pattern = re.compile(query, re.IGNORECASE)
 
         for tab in tabs:
-            count = await self.get_count(tab)
+            # Determine if this is an external tab
+            is_external = not tab.startswith(f"{MCP_ROOT}/")
+
+            count = await self.get_count(tab, external=is_external)
             for i in range(count):
                 match_in = []
 
                 if search_in in ("all", "text"):
-                    text = await self.read_text(tab, i)
+                    text = await self.read_text(tab, i, external=is_external)
                     if pattern.search(text):
                         match_in.append("text")
 
                 if search_in in ("all", "tags"):
-                    tags = await self.read_tags(tab, i)
-                    if any(pattern.search(t) for t in tags):
+                    item_tags = await self.read_tags(tab, i, external=is_external)
+                    if any(pattern.search(t) for t in item_tags):
                         match_in.append("tags")
 
                 if search_in in ("all", "note"):
-                    note = await self.read_note(tab, i)
+                    note = await self.read_note(tab, i, external=is_external)
                     if pattern.search(note):
                         match_in.append("note")
 
                 if match_in:
-                    preview = await self.read_item_preview(tab, i)
-                    # Remove mcp/ prefix for cleaner output
-                    clean_tab = tab[len(MCP_ROOT) + 1:] if tab.startswith(f"{MCP_ROOT}/") else tab
+                    preview = await self.read_item_preview(tab, i, external=is_external)
+                    # For mcp tabs, remove prefix; for external, keep as-is
+                    if tab.startswith(f"{MCP_ROOT}/"):
+                        clean_tab = tab[len(MCP_ROOT) + 1:]
+                    else:
+                        clean_tab = tab
                     results.append({
                         "tab": clean_tab,
                         "index": i,
                         "text_preview": preview["text_preview"],
                         "tags": preview["tags"],
                         "match_in": ",".join(match_in),
+                        "external": is_external,
                     })
 
                 if len(results) >= skip + max_items:
