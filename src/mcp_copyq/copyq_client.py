@@ -119,7 +119,7 @@ class CopyQClient:
         )
         if not output.strip():
             return []
-        return output.strip().split("\n")
+        return output.strip().split(",")
 
     async def read_note(self, tab: str, index: int, external: bool = False) -> str:
         """Read item note."""
@@ -188,7 +188,7 @@ class CopyQClient:
         args = ["tab", full_tab, "change", str(index), "text/plain", text]
 
         if tags is not None:
-            args.extend(["application/x-copyq-tags", "\n".join(tags)])
+            args.extend(["application/x-copyq-tags", ",".join(tags)])
 
         if note is not None:
             args.extend(["application/x-copyq-item-notes", note])
